@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Board from './Board'
 import { Icon } from './icons'
-import { Logo } from './ui'
+import { Logo, Dialog } from './ui'
 import { listBoards, putBoard, saveData, loadData, removeBoard, uid } from './storage'
 import { DEFAULT_SETTINGS, DEFAULT_STYLE, BOARD_ICONS, PAPERS } from './constants'
 import { measureText } from './geometry'
@@ -21,16 +21,8 @@ function usePersisted(key, defaults) {
   return [value, setValue]
 }
 
-const pickIcon = () => BOARD_ICONS[Math.floor(Math.random() * BOARD_ICONS.length)]
-
-function timeAgo(t) {
-  const s = Math.round((Date.now() - t) / 1000)
-  if (s < 45) return 'just now'
-  if (s < 3600) return `${Math.round(s / 60)}m ago`
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`
-  if (s < 86400 * 7) return `${Math.round(s / 86400)}d ago`
-  return new Date(t).toLocaleDateString()
-}
+const TILE_COLORS = ['#ffe680', '#ffc2db', '#bfe1ff', '#c3efc0', '#ffd2a3', '#dccafe']
+const pickIcon = () =>BOARD_ICONS[Math.floor(Math.random() * BOARD_ICONS.length)]
 
 function welcomeElements() {
   const text = (x, y, t, fontSize, color, font = 'hand') => ({ id: uid(), type: 'text', x, y, text: t, fontSize, color, font, ...measureText(t, fontSize, font) })
@@ -64,7 +56,24 @@ export default function App() {
   const [sidebar, setSidebar] = useState(false)
   const [renaming, setRenaming] = useState(null)
   const [toasts, setToasts] = useState([])
+  const [query, setQuery] = useState('')
+  const [menuFor, setMenuFor] = useState(null)
+  const [dialog, setDialog] = useState(null)
   const importRef = useRef(null)
+
+  // promise-based themed confirm: `if (await ask({...})) ...`
+  const ask = useCallback((opts) => new Promise((resolve) => setDialog({ ...opts, resolve })), [])
+  const closeDialogYes = useCallback(() => setDialog((d) => { d?.resolve(true); return null }), [])
+  const closeDialogNo = useCallback(() => setDialog((d) => { d?.resolve(false); return null }), [])
+
+  // close a board's options menu when clicking anywhere else
+  useEffect(() => {
+    if (!menuFor) return
+    const close = (e) => { if (!e.target.closest?.('.row-menu, .row-more')) setMenuFor(null) }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [menuFor])
+  useEffect(() => { if (!sidebar) { setMenuFor(null); setQuery('') } }, [sidebar])
 
   const toast = useCallback((msg) => {
     const id = uid()
@@ -135,7 +144,15 @@ export default function App() {
   }
 
   const deleteBoard = async (b) => {
-    if (!window.confirm(`Delete “${b.name}”? This can't be undone.`)) return
+    const ok = await ask({
+      icon: 'trash',
+      tone: 'danger',
+      title: 'Delete this board?',
+      message: `“${b.name}” and everything on it will be gone for good. This can't be undone.`,
+      confirmLabel: 'Delete board',
+      cancelLabel: 'Keep it',
+    })
+    if (!ok) return
     await removeBoard(b.id)
     let rest = boards.filter((x) => x.id !== b.id)
     if (!rest.length) rest = [await createBoard('Board #1')]
@@ -171,6 +188,8 @@ export default function App() {
   }
 
   const sorted = [...boards].sort((a, b) => b.updatedAt - a.updatedAt)
+  const q = query.trim().toLowerCase()
+  const visible = q ? sorted.filter((b) => b.name.toLowerCase().includes(q)) : sorted
 
   return (
     <div className="app" data-theme={theme}>
@@ -192,54 +211,94 @@ export default function App() {
       />
 
       <div className={'sidebar-backdrop' + (sidebar ? ' open' : '')} onPointerDown={() => setSidebar(false)} />
-      <aside className={'sidebar panel' + (sidebar ? ' open' : '')} aria-hidden={!sidebar}>
-        <div className="sidebar-head">
+      <aside className={'sidebar panel' + (sidebar ? ' open' : '')} aria-hidden={!sidebar} aria-label="Boards">
+        <header className="sb-head">
           <Logo />
           <button className="ibtn sm" onClick={() => setSidebar(false)} aria-label="Close"><Icon name="close" size={16} /></button>
+        </header>
+
+        <div className="sb-toolbar">
+          <button className="sb-new" onClick={newBoard}>
+            <span className="sb-new-plus"><Icon name="plus" size={16} strokeWidth={3} /></span>
+            New board
+          </button>
         </div>
-        <p className="slogan">A space for messy creativity.</p>
-        <button className="btn primary block" onClick={newBoard}><Icon name="plus" size={18} /> New board</button>
-        <div className="pop-label" style={{ marginTop: 16 }}>Your boards · {boards.length}</div>
+
+        {boards.length > 6 && (
+          <label className="sb-search">
+            <Icon name="search" size={16} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search"
+              aria-label="Search boards"
+            />
+            {query && <button className="sb-clear" onClick={() => setQuery('')} aria-label="Clear search"><Icon name="close" size={13} /></button>}
+          </label>
+        )}
+
         <ul className="board-list">
-          {sorted.map((b) => (
-            <li key={b.id} className={'board-item' + (b.id === currentId ? ' on' : '')}>
-              <button
-                className="board-open"
-                onClick={() => { setCurrentId(b.id); setSidebar(false) }}
-                onDoubleClick={() => setRenaming({ id: b.id, name: b.name })}
-              >
-                <span className="board-icon"><Icon name={boardIcon(b)} size={20} /></span>
-                <span className="board-meta">
-                  {renaming?.id === b.id ? (
-                    <input
-                      autoFocus
-                      className="board-rename"
-                      value={renaming.name}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
-                      onBlur={() => { onRename(b.id, renaming.name.trim() || b.name); setRenaming(null) }}
-                      onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }}
-                    />
-                  ) : (
-                    <span className="board-title">{b.name}</span>
-                  )}
-                  <span className="muted small">{b.count || 0} items · {timeAgo(b.updatedAt)}</span>
-                </span>
-              </button>
-              <span className="board-actions">
-                <button className="ibtn xs" title="Rename" onClick={() => setRenaming({ id: b.id, name: b.name })}><Icon name="edit" size={15} /></button>
-                <button className="ibtn xs" title="Duplicate" onClick={() => duplicateBoard(b)}><Icon name="copy" size={15} /></button>
-                <button className="ibtn xs danger" title="Delete" onClick={() => deleteBoard(b)}><Icon name="trash" size={15} /></button>
-              </span>
-            </li>
-          ))}
+          {visible.map((b) => {
+            const on = b.id === currentId
+            const ic = boardIcon(b)
+            return (
+              <li key={b.id} className={'board-item' + (on ? ' on' : '') + (menuFor === b.id ? ' menu-open' : '')}>
+                <button
+                  className="board-open"
+                  onClick={() => { setCurrentId(b.id); setSidebar(false) }}
+                  onDoubleClick={() => setRenaming({ id: b.id, name: b.name })}
+                  aria-current={on ? 'page' : undefined}
+                >
+                  <span className="board-icon" style={{ '--tile': TILE_COLORS[BOARD_ICONS.indexOf(ic) % TILE_COLORS.length] }}>
+                    <Icon name={ic} size={16} />
+                  </span>
+                  <span className="board-meta">
+                    {renaming?.id === b.id ? (
+                      <input
+                        autoFocus
+                        className="board-rename"
+                        value={renaming.name}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
+                        onBlur={() => { onRename(b.id, renaming.name.trim() || b.name); setRenaming(null) }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null) }}
+                      />
+                    ) : (
+                      <span className="board-title">{b.name}</span>
+                    )}
+                  </span>
+                </button>
+                <button
+                  className="ibtn xs row-more"
+                  aria-label={`Options for ${b.name}`}
+                  aria-expanded={menuFor === b.id}
+                  onClick={() => setMenuFor(menuFor === b.id ? null : b.id)}
+                >
+                  <Icon name="more" size={16} />
+                </button>
+                {menuFor === b.id && (
+                  <div className="row-menu panel" role="menu">
+                    <button className="menu-item" role="menuitem" onClick={() => { setMenuFor(null); setRenaming({ id: b.id, name: b.name }) }}><Icon name="edit" size={16} /> Rename</button>
+                    <button className="menu-item" role="menuitem" onClick={() => { setMenuFor(null); duplicateBoard(b) }}><Icon name="copy" size={16} /> Duplicate</button>
+                    <span className="menu-sep" />
+                    <button className="menu-item danger" role="menuitem" onClick={() => { setMenuFor(null); deleteBoard(b) }}><Icon name="trash" size={16} /> Delete</button>
+                  </div>
+                )}
+              </li>
+            )
+          })}
+          {visible.length === 0 && <li className="sb-empty">No boards match “{query}”</li>}
         </ul>
-        <div className="sidebar-foot">
-          <button className="btn ghost block" onClick={() => importRef.current?.click()}><Icon name="upload" size={17} /> Import backup</button>
-          <p className="muted small">Everything is saved in this browser. No account, no sign-in.</p>
-        </div>
+
+        <footer className="sb-foot">
+          <button className="sb-foot-btn" onClick={() => importRef.current?.click()}>
+            <Icon name="upload" size={16} /> Import backup
+          </button>
+        </footer>
         <input ref={importRef} type="file" accept=".json,application/json" hidden onChange={(e) => { if (e.target.files[0]) importBoard(e.target.files[0]); e.target.value = '' }} />
       </aside>
+
+      {dialog && <Dialog {...dialog} onConfirm={closeDialogYes} onCancel={closeDialogNo} />}
 
       <div className="toasts">
         {toasts.map((t) => (

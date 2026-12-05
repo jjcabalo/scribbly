@@ -1040,7 +1040,6 @@ export default function Board({
 
   const canUndo = past.current.length > 0
   const canRedo = future.current.length > 0
-  const toolLabel = TOOLS.find((t) => t.id === tool)?.label
 
   return (
     <div className={`board theme-${theme} dock-pos-${settings.dock}`} data-theme={theme} style={{ background: paper.bg }}>
@@ -1182,12 +1181,6 @@ export default function Board({
       />
 
       <ZoomBar zoom={z} onIn={() => zoomBy(1.25)} onOut={() => zoomBy(0.8)} onReset={zoomReset} onFit={zoomFit} />
-
-      <div className="status-chip" onPointerDown={(e) => e.stopPropagation()}>
-        {tool === 'sticker' && pendingSticker ? 'Click to stamp · Esc to stop' : toolLabel}
-        {locked && tool !== 'select' && tool !== 'hand' ? ' · locked' : ''}
-        <button className="link" onClick={() => setHelp(true)}>? shortcuts</button>
-      </div>
 
       <input
         ref={fileRef}

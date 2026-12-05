@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './icons'
 import {
   TOOLS, SHAPES, PALETTE, COLOR_KEYS, STICKY, STICKY_KEYS, SIZE_KEYS, FONT_LABEL, FONTS, PAPERS, PATTERNS,
@@ -239,46 +239,84 @@ export function SettingsPanel({ settings, setSettings, onClose }) {
     set({
       dockTools: settings.dockTools.includes(id) ? settings.dockTools.filter((t) => t !== id) : TOOLS.map((t) => t.id).filter((t) => t === id || settings.dockTools.includes(t)),
     })
+  const paper = PAPERS.find((p) => p.id === settings.paper) || PAPERS[0]
+  const tools = TOOLS.filter((t) => t.id !== 'select')
+  const shown = tools.filter((t) => settings.dockTools.includes(t.id)).length
+  const patternBg = (id, dot) => {
+    if (id === 'dots') return { backgroundImage: `radial-gradient(${dot} 1.3px, transparent 1.5px)`, backgroundSize: '9px 9px' }
+    if (id === 'grid') return { backgroundImage: `linear-gradient(${dot} 1px, transparent 1px), linear-gradient(90deg, ${dot} 1px, transparent 1px)`, backgroundSize: '9px 9px' }
+    if (id === 'lines') return { backgroundImage: `linear-gradient(transparent 8px, ${dot} 8px)`, backgroundSize: '100% 9px' }
+    return {}
+  }
   return (
     <div className="popover panel settings-pop" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="pop-head">
-        <strong>Workspace</strong>
+      <div className="ws-head">
+        <div>
+          <strong>Workspace</strong>
+          <div className="muted small">Make the board feel like yours</div>
+        </div>
         <button className="ibtn sm" onClick={onClose} aria-label="Close"><Icon name="close" size={16} /></button>
       </div>
-      <div className="pop-label">Paper</div>
-      <div className="paper-row">
-        {PAPERS.map((p) => (
-          <button
-            key={p.id}
-            className={'paper' + (settings.paper === p.id ? ' on' : '')}
-            style={{ background: p.bg, backgroundImage: `radial-gradient(${p.dot} 1.2px, transparent 1.4px)`, backgroundSize: '8px 8px' }}
-            title={p.name}
-            aria-label={p.name}
-            onClick={() => set({ paper: p.id })}
-          />
-        ))}
-      </div>
-      <div className="pop-label">Pattern</div>
-      <div className="chips">
-        {PATTERNS.map((p) => (
-          <button key={p.id} className={'chip' + (settings.pattern === p.id ? ' on' : '')} onClick={() => set({ pattern: p.id })}>{p.name}</button>
-        ))}
-      </div>
-      <div className="pop-label">Toolbar position</div>
-      <div className="chips">
-        {['bottom', 'left'].map((d) => (
-          <button key={d} className={'chip' + (settings.dock === d ? ' on' : '')} onClick={() => set({ dock: d })}>{d === 'bottom' ? 'Bottom' : 'Left'}</button>
-        ))}
-      </div>
-      <div className="pop-label">Toolbar tools <span className="muted">— keep your favorites handy</span></div>
-      <div className="chips wrap">
-        {TOOLS.filter((t) => t.id !== 'select').map((t) => (
-          <button key={t.id} className={'chip tool-chip' + (settings.dockTools.includes(t.id) ? ' on' : '')} onClick={() => toggleTool(t.id)}>
-            <Icon name={t.id} size={15} /> {t.label}
-          </button>
-        ))}
-      </div>
-      <p className="muted small" style={{ marginTop: 10 }}>Number keys 1–9 jump to toolbar slots. Hidden tools still work with their letter shortcut.</p>
+
+      <section className="ws-section">
+        <div className="ws-title">Paper <span>{paper.name}</span></div>
+        <div className="ws-papers">
+          {PAPERS.map((p) => (
+            <button
+              key={p.id}
+              className={'paper' + (settings.paper === p.id ? ' on' : '')}
+              style={{ backgroundColor: p.bg, ...patternBg('dots', p.dot) }}
+              title={p.name}
+              aria-label={p.name}
+              aria-pressed={settings.paper === p.id}
+              onClick={() => set({ paper: p.id })}
+            />
+          ))}
+        </div>
+      </section>
+
+      <section className="ws-section">
+        <div className="ws-title">Background</div>
+        <div className="ws-tiles">
+          {PATTERNS.map((p) => (
+            <button key={p.id} className={'ws-tile' + (settings.pattern === p.id ? ' on' : '')} aria-pressed={settings.pattern === p.id} onClick={() => set({ pattern: p.id })}>
+              <span className="ws-preview" style={{ backgroundColor: paper.bg, ...patternBg(p.id, paper.dot) }} />
+              {p.name}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="ws-section">
+        <div className="ws-title">Toolbar position</div>
+        <div className="seg ws-seg">
+          {['bottom', 'left'].map((d) => (
+            <button key={d} className={settings.dock === d ? 'on' : ''} aria-pressed={settings.dock === d} onClick={() => set({ dock: d })}>
+              <svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true">
+                <rect x="1" y="1" width="20" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                {d === 'bottom' ? <rect x="6" y="11" width="10" height="2" rx="1" fill="currentColor" /> : <rect x="3" y="4" width="2" height="8" rx="1" fill="currentColor" />}
+              </svg>
+              {d === 'bottom' ? 'Bottom' : 'Left'}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="ws-section">
+        <div className="ws-title">Toolbar tools <span>{shown} of {tools.length} shown</span></div>
+        <div className="ws-tools">
+          {tools.map((t) => {
+            const on = settings.dockTools.includes(t.id)
+            return (
+              <button key={t.id} className={'ws-tool' + (on ? ' on' : '')} aria-pressed={on} onClick={() => toggleTool(t.id)}>
+                <Icon name={t.id} size={17} />
+                <span className="ws-tool-label">{t.label}</span>
+                <span className="ws-check">{on && <Icon name="check" size={12} strokeWidth={3} />}</span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
     </div>
   )
 }
@@ -327,17 +365,57 @@ export function ShortcutsModal({ onClose }) {
   )
 }
 
+/* ---------------- Dialog ---------------- */
+// In-app replacement for window.confirm(). Keyboard: Esc cancels, Enter confirms.
+export function Dialog({ icon = 'help', tone = 'default', title, message, confirmLabel = 'OK', cancelLabel = 'Cancel', onConfirm, onCancel }) {
+  const cancelRef = useRef(null)
+  useEffect(() => {
+    cancelRef.current?.focus()
+    const onKey = (e) => {
+      e.stopImmediatePropagation()
+      if (e.key === 'Escape') { e.preventDefault(); onCancel() }
+      else if (e.key === 'Enter') { e.preventDefault(); onConfirm() }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onConfirm, onCancel])
+  return (
+    <div className="modal-backdrop dialog-backdrop" onPointerDown={onCancel}>
+      <div
+        className={`dialog panel tone-${tone}`}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="dialog-title"
+        aria-describedby="dialog-msg"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <span className="dialog-badge"><Icon name={icon} size={26} /></span>
+        <h2 id="dialog-title">{title}</h2>
+        {message && <p id="dialog-msg">{message}</p>}
+        <div className="dialog-actions">
+          <button ref={cancelRef} className="btn ghost" onClick={onCancel}>{cancelLabel}</button>
+          <button className={'btn ' + (tone === 'danger' ? 'danger' : 'primary')} onClick={onConfirm}>{confirmLabel}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /* ---------------- Empty state ---------------- */
 export function EmptyHint() {
   return (
     <div className="empty-hint">
       <svg width="120" height="110" viewBox="0 0 120 110" aria-hidden="true">
-        <path d="M24 62c-6-26 14-46 38-46s40 18 36 42c-3 22-20 34-40 34S28 82 24 62z" fill="#ffd23f" stroke="currentColor" strokeWidth="4" strokeLinejoin="round" />
-        <circle cx="48" cy="52" r="5" fill="currentColor" />
-        <circle cx="74" cy="52" r="5" fill="currentColor" />
-        <path d="M50 68q11 9 22 0" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
-        <path d="M96 30l14-12M100 44l16-2M90 18l4-14" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
-        <path d="M8 96c10-8 18 6 28-2s16 6 26-2" fill="none" stroke="#ff6fa8" strokeWidth="4" strokeLinecap="round" />
+        {/* each stroke is drawn in turn; --d is when it starts, --t how long it takes */}
+        <path className="eh-fill" style={{ '--d': '0.55s' }} d="M24 62c-6-26 14-46 38-46s40 18 36 42c-3 22-20 34-40 34S28 82 24 62z" fill="#ffd23f" />
+        <path className="eh-draw" style={{ '--d': '0s', '--t': '0.7s' }} pathLength="1" d="M24 62c-6-26 14-46 38-46s40 18 36 42c-3 22-20 34-40 34S28 82 24 62z" fill="none" stroke="currentColor" strokeWidth="4" strokeLinejoin="round" strokeLinecap="round" />
+        <circle className="eh-dot" style={{ '--d': '0.8s' }} cx="48" cy="52" r="5" fill="currentColor" />
+        <circle className="eh-dot" style={{ '--d': '0.92s' }} cx="74" cy="52" r="5" fill="currentColor" />
+        <path className="eh-draw" style={{ '--d': '1.05s', '--t': '0.25s' }} pathLength="1" d="M50 68q11 9 22 0" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+        <path className="eh-draw" style={{ '--d': '1.3s', '--t': '0.15s' }} pathLength="1" d="M90 18l4-14" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+        <path className="eh-draw" style={{ '--d': '1.45s', '--t': '0.15s' }} pathLength="1" d="M96 30l14-12" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+        <path className="eh-draw" style={{ '--d': '1.6s', '--t': '0.15s' }} pathLength="1" d="M100 44l16-2" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+        <path className="eh-draw" style={{ '--d': '1.75s', '--t': '0.5s' }} pathLength="1" d="M8 96c10-8 18 6 28-2s16 6 26-2" fill="none" stroke="#ff6fa8" strokeWidth="4" strokeLinecap="round" />
       </svg>
       <h2>Your board is wide open.</h2>
       <p>Press <kbd>P</kbd> to scribble, <kbd>S</kbd> for a sticky, <kbd>T</kbd> to type — or paste an image.</p>
