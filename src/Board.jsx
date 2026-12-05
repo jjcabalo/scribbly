@@ -5,6 +5,7 @@ import { Dock, StylePanel, ZoomBar, SettingsPanel, ExportMenu, ShortcutsModal, E
 import { PAPERS, PALETTE, SIZES, SIZE_KEYS, TOOLS } from './constants'
 import {
   getBounds, unionBounds, intersects, inside, hitTest, translateEl, scaleEl, isLinear, measureText, remeasure,
+  isBoxEl, rad, center, rotatePt, rotateEl, normDeg,
 } from './geometry'
 import { loadData, saveData, uid } from './storage'
 import { StickerArt } from './stickers'
@@ -16,6 +17,34 @@ const clampZ = (z) => Math.min(MAX_Z, Math.max(MIN_Z, z))
 const isTyping = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)
 const HANDLE_CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', start: 'crosshair', end: 'crosshair' }
 const LOCKED_TYPES = ['image', 'sticker', 'text']
+
+const ROT_GAP = 26 // px between the selection frame and the rotate handle
+const ROT_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 13a7 7 0 1 0 2-5.5' stroke='white' stroke-width='5'/%3E%3Cpath d='M4 4v4h4' stroke='white' stroke-width='5'/%3E%3Cpath d='M5 13a7 7 0 1 0 2-5.5' stroke='%231f2140' stroke-width='2'/%3E%3Cpath d='M4 4v4h4' stroke='%231f2140' stroke-width='2'/%3E%3C/g%3E%3C/svg%3E") 12 12, grab`
+
+/**
+ * The frame drawn around a selection. A single box element gets a frame that
+ * turns with it; anything else gets an upright box around everything selected.
+ * `b` is the (unrotated) padded box, `c` its pivot, `rot` the frame angle in degrees.
+ */
+function selectionFrame(selEls, z) {
+  const pad = 6 / z
+  if (selEls.length === 1 && isBoxEl(selEls[0])) {
+    const e = selEls[0]
+    return { b: { x: e.x - pad, y: e.y - pad, w: e.w + pad * 2, h: e.h + pad * 2 }, c: center(e), rot: e.rot || 0, single: e }
+  }
+  const b0 = unionBounds(selEls)
+  const b = { x: b0.x - pad, y: b0.y - pad, w: b0.w + pad * 2, h: b0.h + pad * 2 }
+  return { b, c: { x: b.x + b.w / 2, y: b.y + b.h / 2 }, rot: 0, single: null }
+}
+
+/** Resize cursor that matches the handle's on-screen direction, even when the frame is turned. */
+function handleCursor(id, rot) {
+  if (id === 'rot') return ROT_CURSOR
+  const base = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 }[id]
+  if (base === undefined) return HANDLE_CURSORS[id] || 'default'
+  const d = (((base + rot) % 180) + 180) % 180
+  return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][Math.round(d / 45) % 4]
+}
 
 function nearestSizeKey(fontSize) {
   let best = 'm', d = Infinity
@@ -90,6 +119,7 @@ export default function Board({
   const [fresh, setFresh] = useState(() => new Set())
   const [saveState, setSaveState] = useState('saved')
   const [, setHistTick] = useState(0)
+  const [, setActTick] = useState(0) // re-render when a drag ends (act is a ref)
   const [vp, setVp] = useState({ w: window.innerWidth, h: window.innerHeight })
   const [nameDraft, setNameDraft] = useState(null)
 
@@ -277,18 +307,18 @@ export default function Board({
       const e = selEls[0]
       return [{ id: 'start', x: e.x, y: e.y }, { id: 'end', x: e.x + e.w, y: e.y + e.h }]
     }
-    const b0 = unionBounds(selEls)
-    const pad = 6 / z
-    const b = { x: b0.x - pad, y: b0.y - pad, w: b0.w + pad * 2, h: b0.h + pad * 2 }
+    const { b, c, rot } = selectionFrame(selEls, z)
+    const a = rad(rot)
+    const at = (id, x, y) => ({ id, ...rotatePt({ x, y }, c, a) })
     const corners = [
-      { id: 'nw', x: b.x, y: b.y }, { id: 'ne', x: b.x + b.w, y: b.y },
-      { id: 'se', x: b.x + b.w, y: b.y + b.h }, { id: 'sw', x: b.x, y: b.y + b.h },
+      at('nw', b.x, b.y), at('ne', b.x + b.w, b.y), at('se', b.x + b.w, b.y + b.h), at('sw', b.x, b.y + b.h),
     ]
+    const spin = at('rot', b.x + b.w / 2, b.y - ROT_GAP / z)
     const locked = selEls.every((e) => LOCKED_TYPES.includes(e.type))
-    if (locked || b.w * z < 40 || b.h * z < 40) return corners
+    if (locked || b.w * z < 40 || b.h * z < 40) return [...corners, spin]
     return [...corners,
-      { id: 'n', x: b.x + b.w / 2, y: b.y }, { id: 's', x: b.x + b.w / 2, y: b.y + b.h },
-      { id: 'e', x: b.x + b.w, y: b.y + b.h / 2 }, { id: 'w', x: b.x, y: b.y + b.h / 2 }]
+      at('n', b.x + b.w / 2, b.y), at('s', b.x + b.w / 2, b.y + b.h),
+      at('e', b.x + b.w, b.y + b.h / 2), at('w', b.x, b.y + b.h / 2), spin]
   }
   const handleAt = (p) => {
     const sel = elsRef.current.filter((e) => selRef.current.includes(e.id))
@@ -410,6 +440,20 @@ export default function Board({
     const els = elsRef.current
     commit([...els.filter((e) => ids.has(e.id)), ...els.filter((e) => !ids.has(e.id))])
   }
+  /** Turn the selection by `deg` degrees around the middle of its frame. */
+  const rotateSelected = (deg) => {
+    const sel = elsRef.current.filter((e) => selRef.current.includes(e.id))
+    if (!sel.length) return
+    const { c } = selectionFrame(sel, camRef.current.z)
+    const ids = new Set(selRef.current)
+    commit(elsRef.current.map((e) => (ids.has(e.id) ? rotateEl(e, c, rad(deg)) : e)))
+  }
+  /** Reset box elements in the selection to upright (double-click the rotate handle). */
+  const straightenSelected = () => {
+    const ids = new Set(selRef.current)
+    if (!elsRef.current.some((e) => ids.has(e.id) && e.rot)) return
+    commit(elsRef.current.map((e) => (ids.has(e.id) && isBoxEl(e) && e.rot ? { ...e, rot: 0 } : e)))
+  }
   const nudge = (dx, dy) => {
     const ids = new Set(selRef.current)
     if (!ids.size) return
@@ -444,7 +488,7 @@ export default function Board({
   /* ---------- pointer handling ---------- */
   const cancelAct = () => {
     const a = act.current
-    if (a && a.before && (a.type === 'draw' || a.type === 'shape' || a.type === 'move' || a.type === 'resize')) apply(a.before)
+    if (a && a.before && ['draw', 'shape', 'move', 'resize', 'rotate'].includes(a.type)) apply(a.before)
     act.current = null
     setOverlay(null)
   }
@@ -495,9 +539,20 @@ export default function Board({
         const h = handleAt(p)
         if (h) {
           const selEls = els.filter((x) => sel.includes(x.id))
+          const originals = new Map(selEls.map((x) => [x.id, x]))
+          const frame = selectionFrame(selEls, camRef.current.z)
+          if (h === 'rot') {
+            act.current = {
+              type: 'rotate', before: els, originals, c: frame.c, single: frame.single,
+              a0: Math.atan2(p.y - frame.c.y, p.x - frame.c.x), base: frame.rot,
+            }
+            return
+          }
           act.current = {
-            type: 'resize', handle: h, before: els, ob: unionBounds(selEls),
-            originals: new Map(selEls.map((x) => [x.id, x])), lock: selEls.every((x) => LOCKED_TYPES.includes(x.type)),
+            type: 'resize', handle: h, before: els, originals, single: frame.single,
+            // a single box element resizes in its own (unrotated) frame, so turned elements keep their shape
+            ob: frame.single ? { x: frame.single.x, y: frame.single.y, w: frame.single.w, h: frame.single.h } : unionBounds(selEls),
+            lock: selEls.every((x) => LOCKED_TYPES.includes(x.type)),
           }
           return
         }
@@ -644,20 +699,48 @@ export default function Board({
           apply(elsRef.current.map((x) => (x.id === o.id ? n : x)))
           break
         }
-        const { ob, handle } = a
+        const { ob, handle, single } = a
+        const theta = single?.rot ? rad(single.rot) : 0
+        const pivot = single ? center(single) : null
+        // work in the element's own frame: un-turn the pointer around the element's original center
+        const q = theta ? rotatePt(p, pivot, -theta) : p
         const min = 6 / z
         let l = ob.x, r = ob.x + ob.w, t = ob.y, b = ob.y + ob.h
-        if (handle.includes('w')) l = Math.min(p.x, r - min)
-        if (handle.includes('e')) r = Math.max(p.x, l + min)
-        if (handle.includes('n')) t = Math.min(p.y, b - min)
-        if (handle.includes('s')) b = Math.max(p.y, t + min)
+        if (handle.includes('w')) l = Math.min(q.x, r - min)
+        if (handle.includes('e')) r = Math.max(q.x, l + min)
+        if (handle.includes('n')) t = Math.min(q.y, b - min)
+        if (handle.includes('s')) b = Math.max(q.y, t + min)
         let nb = { x: l, y: t, w: r - l, h: b - t }
         if ((a.lock || e.shiftKey) && handle.length === 2 && ob.w && ob.h) {
           const s = Math.max(nb.w / ob.w, nb.h / ob.h)
           const w = ob.w * s, h = ob.h * s
           nb = { x: handle.includes('w') ? r - w : l, y: handle.includes('n') ? b - h : t, w, h }
         }
-        apply(elsRef.current.map((x) => (a.originals.has(x.id) ? scaleEl(a.originals.get(x.id), ob, nb) : x)))
+        apply(elsRef.current.map((x) => {
+          if (!a.originals.has(x.id)) return x
+          const n = scaleEl(a.originals.get(x.id), ob, nb)
+          if (!theta) return n
+          // turn the resized box back so the opposite corner stays pinned on screen
+          const lc = center(n)
+          const wc = rotatePt(lc, pivot, theta)
+          return { ...n, x: n.x + wc.x - lc.x, y: n.y + wc.y - lc.y }
+        }))
+        break
+      }
+      case 'rotate': {
+        a.moved = true
+        let delta = ((Math.atan2(p.y - a.c.y, p.x - a.c.x) - a.a0) * 180) / Math.PI
+        let target = normDeg(a.base + delta)
+        if (e.shiftKey) target = Math.round(target / 15) * 15
+        else {
+          const near = Math.round(target / 90) * 90 // gentle snap to upright / sideways
+          if (Math.abs(target - near) < 4) target = near
+        }
+        delta = target - a.base
+        a.deg = normDeg(target)
+        const ang = rad(delta)
+        apply(elsRef.current.map((x) => (a.originals.has(x.id) ? rotateEl(a.originals.get(x.id), a.c, ang) : x)))
+        setOverlay({ angle: { deg: Math.round(a.deg), x: e.clientX, y: e.clientY } })
         break
       }
       case 'marquee': {
@@ -734,11 +817,16 @@ export default function Board({
     act.current = null
     setPanning(false)
     if (!a) return
+    setActTick((t) => t + 1)
     const z = camRef.current.z
     switch (a.type) {
       case 'move':
       case 'resize':
         if (a.moved || a.dup) pushHistory(a.before)
+        break
+      case 'rotate':
+        setOverlay(null)
+        if (a.moved) pushHistory(a.before)
         break
       case 'marquee':
         setOverlay(null)
@@ -777,6 +865,7 @@ export default function Board({
   const onDoubleClick = (e) => {
     if (toolRef.current !== 'select' || e.target.closest?.('.sb-editor') || e.target.closest?.('.panel')) return
     const p = toWorld(e.clientX, e.clientY)
+    if (selRef.current.length && handleAt(p) === 'rot') { straightenSelected(); return }
     const hit = topHit(p)
     if (hit) {
       if (hit.type === 'text' || hit.type === 'sticky' || (hit.type === 'shape' && !isLinear(hit))) startEditing(hit.id)
@@ -851,6 +940,8 @@ export default function Board({
       if (t) chooseTool(t.id)
       return
     }
+    // Shift+R / Shift+L turn the selection 90° clockwise / counter-clockwise
+    if (e.shiftKey && (k === 'r' || k === 'l') && selRef.current.length) { rotateSelected(k === 'r' ? 90 : -90); return }
     const map = { v: 'select', h: 'hand', p: 'pen', m: 'highlighter', e: 'eraser', t: 'text', s: 'sticky', a: 'arrow', i: 'image', k: 'sticker' }
     if (map[k]) { chooseTool(map[k]); return }
     const shapeKeys = { r: 'rect', o: 'ellipse', l: 'line' }
@@ -1018,8 +1109,18 @@ export default function Board({
   const oy = ((camera.y % gap) + gap) % gap
 
   const showHandles = selectedEls.length > 0 && !editingId && (!act.current || act.current.type === 'marquee')
-  const selBounds = selectedEls.length ? unionBounds(selectedEls) : null
+  const frame = selectedEls.length ? selectionFrame(selectedEls, z) : null
   const handles = showHandles ? handleList(selectedEls) : []
+  const spinHandle = handles.find((h) => h.id === 'rot')
+  // outline that follows an element's own rotation
+  const outline = (el, props, pad = 0) => {
+    if (isBoxEl(el)) {
+      const c = center(el)
+      return <rect x={el.x - pad} y={el.y - pad} width={el.w + pad * 2} height={el.h + pad * 2} transform={el.rot ? `rotate(${el.rot} ${c.x} ${c.y})` : undefined} {...props} />
+    }
+    const b = getBounds(el)
+    return <rect x={b.x - pad} y={b.y - pad} width={b.w + pad * 2} height={b.h + pad * 2} {...props} />
+  }
   const hoverEl = hover.id && !selected.includes(hover.id) && !act.current ? elements.find((e) => e.id === hover.id) : null
 
   const penCursor = (() => {
@@ -1031,7 +1132,8 @@ export default function Board({
   let cursor = 'default'
   if (panning) cursor = 'grabbing'
   else if (space || tool === 'hand') cursor = 'grab'
-  else if (tool === 'select') cursor = hover.handle ? HANDLE_CURSORS[hover.handle] : hover.id ? 'move' : 'default'
+  else if (act.current?.type === 'rotate') cursor = ROT_CURSOR
+  else if (tool === 'select') cursor = hover.handle ? handleCursor(hover.handle, frame?.rot || 0) : hover.id ? 'move' : 'default'
   else if (tool === 'pen' || tool === 'highlighter') cursor = penCursor
   else if (tool === 'eraser') cursor = eraserCursor
   else if (tool === 'text') cursor = 'text'
@@ -1083,25 +1185,47 @@ export default function Board({
           </g>
 
           <g transform={`translate(${camera.x} ${camera.y}) scale(${z})`} className="overlay">
-            {hoverEl && (() => {
-              const b = getBounds(hoverEl)
-              return <rect x={b.x - 3 / z} y={b.y - 3 / z} width={b.w + 6 / z} height={b.h + 6 / z} rx={4 / z} fill="none" stroke="var(--sel)" strokeOpacity=".45" strokeWidth={1.5 / z} />
-            })()}
-            {selectedEls.length > 1 && selectedEls.map((el) => {
-              const b = getBounds(el)
-              return <rect key={el.id} x={b.x} y={b.y} width={b.w} height={b.h} fill="none" stroke="var(--sel)" strokeOpacity=".5" strokeWidth={1 / z} />
-            })}
-            {selBounds && !(selectedEls.length === 1 && isLinear(selectedEls[0])) && (
-              <rect
-                x={selBounds.x - 6 / z} y={selBounds.y - 6 / z} width={selBounds.w + 12 / z} height={selBounds.h + 12 / z}
-                rx={4 / z} fill="none" stroke="var(--sel)" strokeWidth={1.6 / z} strokeDasharray={editingId ? `${4 / z} ${4 / z}` : undefined}
-              />
-            )}
-            {handles.map((h) => (
-              h.id === 'start' || h.id === 'end'
-                ? <circle key={h.id} cx={h.x} cy={h.y} r={6 / z} fill="#fff" stroke="var(--sel)" strokeWidth={2 / z} />
-                : <rect key={h.id} x={h.x - 5 / z} y={h.y - 5 / z} width={10 / z} height={10 / z} rx={3 / z} fill="#fff" stroke="var(--sel)" strokeWidth={2 / z} />
+            {hoverEl && outline(hoverEl, { rx: 4 / z, fill: 'none', stroke: 'var(--sel)', strokeOpacity: 0.45, strokeWidth: 1.5 / z }, 3 / z)}
+            {selectedEls.length > 1 && selectedEls.map((el) => (
+              <g key={el.id}>{outline(el, { fill: 'none', stroke: 'var(--sel)', strokeOpacity: 0.5, strokeWidth: 1 / z })}</g>
             ))}
+            {frame && !(selectedEls.length === 1 && isLinear(selectedEls[0])) && (
+              <g transform={frame.rot ? `rotate(${frame.rot} ${frame.c.x} ${frame.c.y})` : undefined}>
+                <rect
+                  x={frame.b.x} y={frame.b.y} width={frame.b.w} height={frame.b.h}
+                  rx={4 / z} fill="none" stroke="var(--sel)" strokeWidth={1.6 / z} strokeDasharray={editingId ? `${4 / z} ${4 / z}` : undefined}
+                />
+                {spinHandle && (
+                  <line
+                    x1={frame.b.x + frame.b.w / 2} y1={frame.b.y}
+                    x2={frame.b.x + frame.b.w / 2} y2={frame.b.y - ROT_GAP / z + 7 / z}
+                    stroke="var(--sel)" strokeWidth={1.6 / z}
+                  />
+                )}
+              </g>
+            )}
+            {handles.map((h) => {
+              if (h.id === 'start' || h.id === 'end') return <circle key={h.id} cx={h.x} cy={h.y} r={6 / z} fill="#fff" stroke="var(--sel)" strokeWidth={2 / z} />
+              if (h.id === 'rot') {
+                return (
+                  <g key="rot" className="rot-handle">
+                    <circle cx={h.x} cy={h.y} r={8 / z} fill="#fff" stroke="var(--sel)" strokeWidth={2 / z} />
+                    <path
+                      d={`M${h.x - 3.2 / z} ${h.y + 1.6 / z} A${3.4 / z} ${3.4 / z} 0 1 0 ${h.x - 1.4 / z} ${h.y - 3 / z}`}
+                      fill="none" stroke="var(--sel)" strokeWidth={1.6 / z} strokeLinecap="round"
+                    />
+                    <path d={`M${h.x - 3.8 / z} ${h.y - 4.6 / z} L${h.x - 1.2 / z} ${h.y - 3.1 / z} L${h.x - 3 / z} ${h.y - 0.8 / z}`} fill="none" stroke="var(--sel)" strokeWidth={1.4 / z} strokeLinecap="round" strokeLinejoin="round" />
+                  </g>
+                )
+              }
+              return (
+                <rect
+                  key={h.id} x={h.x - 5 / z} y={h.y - 5 / z} width={10 / z} height={10 / z} rx={3 / z}
+                  transform={frame?.rot ? `rotate(${frame.rot} ${h.x} ${h.y})` : undefined}
+                  fill="#fff" stroke="var(--sel)" strokeWidth={2 / z}
+                />
+              )
+            })}
             {overlay?.marquee && (
               <rect x={overlay.marquee.x} y={overlay.marquee.y} width={overlay.marquee.w} height={overlay.marquee.h} fill="var(--sel)" fillOpacity=".08" stroke="var(--sel)" strokeWidth={1 / z} rx={2 / z} />
             )}
@@ -1116,6 +1240,10 @@ export default function Board({
           </g>
         </svg>
       </div>
+
+      {overlay?.angle && (
+        <div className="angle-chip" style={{ left: overlay.angle.x + 16, top: overlay.angle.y + 16 }}>{overlay.angle.deg}°</div>
+      )}
 
       {loaded && elements.length === 0 && <EmptyHint />}
 
@@ -1162,7 +1290,7 @@ export default function Board({
           theme={theme}
           dock={settings.dock}
           onChange={onStyleChange}
-          actions={selectedEls.length ? { front: bringFront, back: sendBack, duplicate: duplicateSelected, remove: deleteSelected } : null}
+          actions={selectedEls.length ? { rotate: () => rotateSelected(90), front: bringFront, back: sendBack, duplicate: duplicateSelected, remove: deleteSelected } : null}
         />
       )}
 

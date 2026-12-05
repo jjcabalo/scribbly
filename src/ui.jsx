@@ -209,6 +209,7 @@ export function StylePanel({ ctx, values, theme, onChange, actions, dock }) {
         <div className="sp-section">
           <div className="sp-label">Arrange</div>
           <div className="sp-actions">
+            <Tip label="Rotate 90°" k="⇧R" side="top"><button className="ibtn sm" onClick={actions.rotate} aria-label="Rotate 90 degrees"><Icon name="rotate" size={18} /></button></Tip>
             <Tip label="Bring to front" k="]" side="top"><button className="ibtn sm" onClick={actions.front} aria-label="Bring to front"><Icon name="front" size={18} /></button></Tip>
             <Tip label="Send to back" k="[" side="top"><button className="ibtn sm" onClick={actions.back} aria-label="Send to back"><Icon name="back" size={18} /></button></Tip>
             <Tip label="Duplicate" k={`${MOD}+D`} side="top"><button className="ibtn sm" onClick={actions.duplicate} aria-label="Duplicate"><Icon name="copy" size={18} /></button></Tip>
@@ -335,7 +336,7 @@ export function ExportMenu({ onExport, onClose }) {
 /* ---------------- Shortcuts modal ---------------- */
 const SHORTCUT_GROUPS = [
   ['Tools', [['V', 'Select'], ['H / Space', 'Hand (pan)'], ['P', 'Pen'], ['M', 'Highlighter'], ['E', 'Eraser'], ['R', 'Rectangle'], ['O', 'Ellipse'], ['L', 'Line'], ['A', 'Arrow'], ['T', 'Text'], ['S', 'Sticky note'], ['I', 'Upload image'], ['K', 'Stickers'], ['Q', 'Lock tool'], ['1–9', 'Toolbar slot']]],
-  ['Edit', [[`${MOD} Z`, 'Undo'], [`${MOD} ⇧ Z`, 'Redo'], [`${MOD} C / X / V`, 'Copy / cut / paste'], [`${MOD} D`, 'Duplicate'], [`${MOD} A`, 'Select all'], ['Del', 'Delete'], ['[  ]', 'Send back / bring front'], ['Arrows', 'Nudge (⇧ = 10px)'], ['Alt + drag', 'Duplicate while dragging'], ['Double-click', 'Edit text / add text'], ['Esc', 'Deselect / finish']]],
+  ['Edit', [[`${MOD} Z`, 'Undo'], [`${MOD} ⇧ Z`, 'Redo'], [`${MOD} C / X / V`, 'Copy / cut / paste'], [`${MOD} D`, 'Duplicate'], [`${MOD} A`, 'Select all'], ['Del', 'Delete'], ['[  ]', 'Send back / bring front'], ['Drag ↻ handle', 'Rotate (⇧ = 15° steps)'], ['⇧ R / ⇧ L', 'Rotate 90° right / left'], ['Arrows', 'Nudge (⇧ = 10px)'], ['Alt + drag', 'Duplicate while dragging'], ['Double-click', 'Edit text / add text'], ['Esc', 'Deselect / finish']]],
   ['View', [['Scroll', 'Pan'], [`${MOD} + scroll`, 'Zoom'], ['+ / −', 'Zoom in / out'], ['⇧ 1', 'Zoom to fit'], ['⇧ 0', 'Zoom to 100%'], ['?', 'This cheat sheet']]],
 ]
 

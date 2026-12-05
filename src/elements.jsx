@@ -199,6 +199,10 @@ export const ElementView = memo(function ElementView({ el, theme, editing, faded
       node = <StickerView el={el} />
       break
   }
+  // stickers apply their own rotation; every other box element rotates around its center here
+  if (el.rot && el.type !== 'sticker' && el.type !== 'stroke' && !isLinear(el)) {
+    node = <g transform={`rotate(${el.rot} ${el.x + el.w / 2} ${el.y + el.h / 2})`}>{node}</g>
+  }
   return (
     <g className={fresh ? 'pop' : undefined} opacity={faded ? 0.25 : undefined}>
       {node}

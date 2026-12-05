@@ -2,6 +2,20 @@ import { getStroke } from 'perfect-freehand'
 import { SIZES, FONTS, FONT_WEIGHT } from './constants'
 
 export const isLinear = (el) => el.type === 'shape' && (el.shape === 'line' || el.shape === 'arrow')
+/** Elements described by an x/y/w/h box (these keep their rotation in `rot`, in degrees). */
+export const isBoxEl = (el) => el.type !== 'stroke' && !isLinear(el)
+export const rad = (d) => (d * Math.PI) / 180
+export const center = (el) => ({ x: el.x + el.w / 2, y: el.y + el.h / 2 })
+export function rotatePt(p, c, a) {
+  const s = Math.sin(a), co = Math.cos(a)
+  const dx = p.x - c.x, dy = p.y - c.y
+  return { x: c.x + dx * co - dy * s, y: c.y + dx * s + dy * co }
+}
+export const normDeg = (d) => {
+  let r = ((d % 360) + 360) % 360
+  if (r > 180) r -= 360
+  return Math.abs(r) < 1e-6 ? 0 : r
+}
 export const strokeWidth = (el) => SIZES[el.kind]?.[el.size] ?? 6
 export const shapeWidth = (el) => SIZES.shape[el.size] ?? 3.5
 
@@ -25,6 +39,13 @@ export function getBounds(el) {
     const pad = shapeWidth(el) / 2
     const x = Math.min(el.x, el.x + el.w), y = Math.min(el.y, el.y + el.h)
     b = { x: x - pad, y: y - pad, w: Math.abs(el.w) + pad * 2, h: Math.abs(el.h) + pad * 2 }
+  } else if (el.rot) {
+    // axis-aligned box around the rotated rectangle
+    const c = center(el), a = rad(el.rot)
+    const pts = [[el.x, el.y], [el.x + el.w, el.y], [el.x + el.w, el.y + el.h], [el.x, el.y + el.h]].map(([x, y]) => rotatePt({ x, y }, c, a))
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y)
+    const minX = Math.min(...xs), minY = Math.min(...ys)
+    b = { x: minX, y: minY, w: Math.max(...xs) - minX, h: Math.max(...ys) - minY }
   } else {
     b = { x: el.x, y: el.y, w: el.w, h: el.h }
   }
@@ -72,7 +93,22 @@ export function hitTest(el, p, tol) {
   if (isLinear(el)) {
     return distToSeg(p, { x: el.x, y: el.y }, { x: el.x + el.w, y: el.y + el.h }) <= shapeWidth(el) / 2 + tol + 4
   }
+  if (el.rot) return inside(rotatePt(p, center(el), -rad(el.rot)), { x: el.x, y: el.y, w: el.w, h: el.h }, tol)
   return true
+}
+
+/** Rotate an element by `a` radians around point `c`. */
+export function rotateEl(el, c, a) {
+  if (el.type === 'stroke') {
+    return { ...el, points: el.points.map(([x, y, pr]) => { const q = rotatePt({ x, y }, c, a); return [q.x, q.y, pr] }) }
+  }
+  if (isLinear(el)) {
+    const s = rotatePt({ x: el.x, y: el.y }, c, a)
+    const e = rotatePt({ x: el.x + el.w, y: el.y + el.h }, c, a)
+    return { ...el, x: s.x, y: s.y, w: e.x - s.x, h: e.y - s.y }
+  }
+  const nc = rotatePt(center(el), c, a)
+  return { ...el, x: nc.x - el.w / 2, y: nc.y - el.h / 2, rot: normDeg((el.rot || 0) + (a * 180) / Math.PI) }
 }
 
 /* ---------- transforms ---------- */
